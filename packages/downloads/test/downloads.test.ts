@@ -430,3 +430,33 @@ describe("partial chapters (onlyPages)", () => {
     expect(resolved.state).toBe("complete");
   });
 });
+
+describe("processed pages", () => {
+  const LAYOUT = { width: 20, height: 10, ops: [{ op: "copy" as const, src: { x: 0, y: 0, w: 10, h: 10 }, dst: { x: 10, y: 0, w: 10, h: 10 } }] };
+
+  test("a page's layout is recorded with its bytes and marks the chapter processed", async () => {
+    const dl = makeDownloads();
+    await dl.enqueueChapter(SNAP, CH, pages(2));
+    await dl.recordPage(KEY, CH.chapterId, 0, "demo/s1/c1/0.webp", 10, LAYOUT);
+    await dl.recordPage(KEY, CH.chapterId, 1, "demo/s1/c1/1.webp", 10);
+    const listed = await dl.getManifestPages(KEY, CH.chapterId);
+    expect(listed[0]!.layout).toEqual(LAYOUT);
+    expect(listed[1]!.layout).toBeUndefined();
+    expect((await dl.getChapter(KEY, CH.chapterId))?.processed).toBe(true);
+    expect((await dl.localPageFor(SNAP.bridgeId, SNAP.seriesId, CH.chapterId, 0))?.layout).toEqual(LAYOUT);
+  });
+
+  test("new bytes without a layout clear the old one", async () => {
+    const dl = makeDownloads();
+    await dl.enqueueChapter(SNAP, CH, pages(1));
+    await dl.recordPage(KEY, CH.chapterId, 0, "demo/s1/c1/0.webp", 10, LAYOUT);
+    await dl.recordPage(KEY, CH.chapterId, 0, "demo/s1/c1/0.webp", 12);
+    expect((await dl.getManifestPages(KEY, CH.chapterId))[0]!.layout).toBeUndefined();
+  });
+
+  test("a chapter never given a layout is not processed", async () => {
+    const dl = makeDownloads();
+    await completeChapter(dl, 2, 10);
+    expect((await dl.getChapter(KEY, CH.chapterId))?.processed).toBeUndefined();
+  });
+});

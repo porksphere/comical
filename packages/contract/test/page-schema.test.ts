@@ -48,3 +48,17 @@ describe("pageSchema thumbnail", () => {
     ).toThrow();
   });
 });
+
+describe("pageSchema process", () => {
+  test("accepts a process mark with or without context, and parses without one", () => {
+    expect(pageSchema.parse({ index: 0, imageUrl: "https://i.example.test/0.webp", process: {} }).process).toEqual({});
+    expect(
+      pageSchema.parse({ index: 0, imageUrl: "https://i.example.test/0.webp", process: { context: { id: "7" } } }).process,
+    ).toEqual({ context: { id: "7" } });
+    expect(pageSchema.parse({ index: 0, imageUrl: "https://i.example.test/0.webp" }).process).toBeUndefined();
+  });
+
+  test("context values are strings", () => {
+    expect(pageSchema.safeParse({ index: 0, imageUrl: "https://i.example.test/0.webp", process: { context: { n: 7 } } }).success).toBe(false);
+  });
+});
