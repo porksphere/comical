@@ -121,7 +121,7 @@ final class ComicalBridgeContextTests: XCTestCase {
 
     func testTextDecoderKeepsAViewsOffsetAcrossContexts() async throws {
         // The bundle runs in its own context, so its Uint8Array isn't the polyfill's: an instanceof
-        // check fails and a view was decoded from its whole buffer (MANGA Plus page URLs came out as
+        // check fails and a view was decoded from its whole buffer (a bridge's page URLs came out as
         // the entire protobuf message). ArrayBuffer.isView keeps the view's offset and length.
         let bundle = """
         module.exports = { default: function(host) { return {
