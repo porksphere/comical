@@ -8,7 +8,14 @@
  *
  * `makeHost` is the platform capability adapter (callback-style for iOS, async for Android).
  */
-import type { HostCapabilities, ResolvedSettings, SettingValue } from "@comical/contract";
+import {
+  type HostCapabilities,
+  PROCESS_PAGE_IMAGE,
+  type ResolvedSettings,
+  type SettingValue,
+  pageImageFromWire,
+  pageImageToWire,
+} from "@comical/contract";
 import { loadBridge, type LoadedBridge } from "@comical/core/loader";
 import { loadTracker, type LoadedTracker } from "@comical/core/tracker-loader";
 import {
@@ -77,10 +84,14 @@ export function installComicalHarness(makeHost: MakeHost): void {
 
   g.comical_call = async (method, argsJSON) => {
     if (!bridge) throw new Error("bridge not initialised — call comical_init first");
-    const args = (argsJSON ? JSON.parse(argsJSON) : []) as unknown[];
+    let args = (argsJSON ? JSON.parse(argsJSON) : []) as unknown[];
     const fn = (bridge as unknown as Record<string, unknown>)[method];
     if (typeof fn !== "function") throw new Error(`bridge has no method: ${method}`);
-    const result = await (fn as (...a: unknown[]) => unknown).apply(bridge, args);
+    // This channel is text: a page image's bytes arrive and leave as base64 (see `pageImageToWire`).
+    const binary = method === PROCESS_PAGE_IMAGE;
+    if (binary) args = [pageImageFromWire(args[0])];
+    let result = await (fn as (...a: unknown[]) => unknown).apply(bridge, args);
+    if (binary) result = pageImageToWire(result as object | null);
     // Honor the `Promise<string>` contract for EVERY result. A void method (addFavorite,
     // removeFavorite, collectSeries, putBridgeSettings, recordChapterProgress, …) resolves to
     // `undefined`, and `JSON.stringify(undefined)` is the VALUE `undefined` — not a string — which

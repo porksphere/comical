@@ -20,10 +20,8 @@ import {
   filterSchema,
   filterValueSchema,
   imageRequestSchema,
-  pageByteTransformSchema,
-  pageImageDecodeRequestSchema,
-  pageImageLayoutRequestSchema,
-  pageImageLayoutSchema,
+  pageImageRequestSchema,
+  pageImageResultSchema,
   linkTargetSchema,
   idMigrationRequestSchema,
   idMigrationResultSchema,
@@ -227,11 +225,8 @@ export async function loadBridge(opts: LoadBridgeOptions): Promise<LoadedBridge>
   if (info.images?.intercept && typeof raw.interceptImageRequest !== "function") {
     throw new BridgeContractError(`bridge "${info.id}" declares images.intercept but no interceptImageRequest`);
   }
-  if (info.images?.process?.bytes && typeof raw.decodePageImage !== "function") {
-    throw new BridgeContractError(`bridge "${info.id}" declares images.process.bytes but no decodePageImage`);
-  }
-  if (info.images?.process?.layout && typeof raw.layoutPageImage !== "function") {
-    throw new BridgeContractError(`bridge "${info.id}" declares images.process.layout but no layoutPageImage`);
+  if (info.images?.process && typeof raw.processPageImage !== "function") {
+    throw new BridgeContractError(`bridge "${info.id}" declares images.process but no processPageImage`);
   }
   if (info.linkHosts && typeof raw.resolveUrl !== "function") {
     throw new BridgeContractError(`bridge "${info.id}" declares linkHosts but no resolveUrl`);
@@ -489,16 +484,10 @@ function wrapBridge(
       );
   }
   // Declared, not sniffed: an undeclared processing method is never called.
-  if (info.images?.process?.bytes && raw.decodePageImage) {
-    bridge.decodePageImage = (req) =>
-      call("decodePageImage", z.array(pageByteTransformSchema).nullable(), () =>
-        raw.decodePageImage!(validateInput(pageImageDecodeRequestSchema, req, "page image decode request")),
-      );
-  }
-  if (info.images?.process?.layout && raw.layoutPageImage) {
-    bridge.layoutPageImage = (req) =>
-      call("layoutPageImage", pageImageLayoutSchema.nullable(), () =>
-        raw.layoutPageImage!(validateInput(pageImageLayoutRequestSchema, req, "page image layout request")),
+  if (info.images?.process && raw.processPageImage) {
+    bridge.processPageImage = (req) =>
+      call("processPageImage", pageImageResultSchema.nullable(), () =>
+        raw.processPageImage!(validateInput(pageImageRequestSchema, req, "page image request")),
       );
   }
   if (raw.resolveUrl) {

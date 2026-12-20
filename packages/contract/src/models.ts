@@ -419,14 +419,14 @@ export const pageThumbnailSchema = z.discriminatedUnion("kind", [
 export type PageThumbnail = z.infer<typeof pageThumbnailSchema>;
 
 /**
- * Marks a page whose image needs processing before it can be shown — a source that serves its page
- * images encrypted, or cut up and reassembled out of order. The image is fetched through the host's
- * image route, which hands it to the bridge's `decodePageImage` / `layoutPageImage` (declared in
- * `BridgeInfo.images.process`) and serves it decoded with a layout for the client to draw. See
- * {@link pageImageLayoutSchema}.
+ * Marks a page whose image is not shown as its source serves it: the bridge has a say first. The
+ * image is fetched through the host's image route, which asks the bridge's `processPageImage`
+ * (declared in `BridgeInfo.images.process`) and serves what it answers: the image's bytes, the
+ * bridge's own if it returned any, and a layout for the client to draw. See
+ * {@link pageImageResultSchema}.
  *
- * `context` is whatever the bridge will want then, set while it builds the page list (an id, a key,
- * a server-supplied order); it comes back verbatim with every processing call for this page.
+ * `context` is whatever the bridge will want then, set while it builds the page list; it comes back
+ * verbatim with the processing call for this page.
  */
 export const pageProcessSchema = z.object({
   context: z.record(z.string(), z.string()).optional(),
@@ -978,14 +978,12 @@ export const bridgeImagesSchema = z
     headers: z.record(z.string(), z.string()).optional(),
     intercept: z.array(z.string().min(1)).min(1).optional(),
     /**
-     * Which processing steps this bridge implements for pages marked `Page.process`: `bytes` —
-     * `decodePageImage`, `layout` — `layoutPageImage`. Declared, not sniffed, because a host may
-     * reach the bridge through a proxy on which every method looks present.
+     * This bridge implements `processPageImage` for pages marked `Page.process`. Declared, not
+     * sniffed, because a host may reach the bridge through a proxy on which every method looks
+     * present. `bytes` asks for the image itself with each call, and lets the bridge answer with
+     * bytes of its own; without it only the image's size and response travel, which costs nothing.
      */
-    process: z
-      .object({ bytes: z.boolean().optional(), layout: z.boolean().optional() })
-      .refine((p) => p.bytes === true || p.layout === true, { message: "images.process must enable bytes or layout" })
-      .optional(),
+    process: z.object({ bytes: z.boolean().optional() }).optional(),
   })
   .refine(
     (v) => (v.intercept ?? []).every((i) => v.hosts.some((h) => coversHost(i.toLowerCase(), h.toLowerCase()))),
@@ -1012,32 +1010,6 @@ export const MAX_PAGE_IMAGE_SIDE = 32_768;
 /** Most draw operations one layout may hold — it travels in a response header (see `PAGE_LAYOUT_HEADER`). */
 export const MAX_PAGE_IMAGE_OPS = 256;
 
-const base64Schema = z.string().regex(/^[A-Za-z0-9+/]*={0,2}$/, "must be base64");
-
-/**
- * One step of decoding a page image's bytes (`Bridge.decodePageImage`), applied by the host in
- * order, before the image is measured or laid out. Data, not code, so every host runs the same
- * arithmetic: `xor` with a key repeated across the range (a key as long as the range is a keystream),
- * `aes-ctr` (AES in counter mode, 128/192/256-bit key, a 16-byte initial counter block, incremented
- * as a big-endian 128-bit integer). `offset`/`length` limit the range; by default, the whole file.
- */
-export const pageByteTransformSchema = z.discriminatedUnion("kind", [
-  z.object({
-    kind: z.literal("xor"),
-    key: base64Schema.min(1),
-    offset: z.number().int().nonnegative().optional(),
-    length: z.number().int().nonnegative().optional(),
-  }),
-  z.object({
-    kind: z.literal("aes-ctr"),
-    key: base64Schema.min(1),
-    counter: base64Schema.min(1),
-    offset: z.number().int().nonnegative().optional(),
-    length: z.number().int().nonnegative().optional(),
-  }),
-]);
-export type PageByteTransform = z.infer<typeof pageByteTransformSchema>;
-
 /** A pixel rectangle, integers from the top left. */
 export const imageRectSchema = z.object({
   x: z.number().int().nonnegative(),
@@ -1049,8 +1021,8 @@ export type ImageRect = z.infer<typeof imageRectSchema>;
 
 /**
  * One draw operation of a {@link pageImageLayoutSchema}. `copy` draws the `src` rectangle of the
- * decoded image into `dst` on the output (scaled if the sizes differ). New operations are new
- * variants; a client that meets one it doesn't know shows the image unprocessed.
+ * image into `dst` on the output (scaled if the sizes differ). New operations are new variants; a
+ * client that meets one it doesn't know shows the image as served.
  */
 export const pageImageOpSchema = z.discriminatedUnion("op", [
   z.object({ op: z.literal("copy"), src: imageRectSchema, dst: imageRectSchema }),
@@ -1058,10 +1030,10 @@ export const pageImageOpSchema = z.discriminatedUnion("op", [
 export type PageImageOp = z.infer<typeof pageImageOpSchema>;
 
 /**
- * How to draw a processed page (`Bridge.layoutPageImage`): an output of `width × height`, blank,
- * with `ops` drawn onto it in order. The client draws it natively, once, where it decodes the image,
- * so every surface showing the page sees one ordinary bitmap; the host does no pixel work, it only
- * carries the layout. Every rectangle must lie inside its image — the host checks before serving.
+ * How to draw a processed page: an output of `width × height`, blank, with `ops` drawn onto it in
+ * order. The client draws it natively, once, where it decodes the image, so every surface showing
+ * the page sees one ordinary bitmap; the host does no pixel work, it only carries the layout. Every
+ * rectangle must lie inside its image — the host checks before serving.
  */
 export const pageImageLayoutSchema = z.object({
   width: z.number().int().positive().max(MAX_PAGE_IMAGE_SIDE),
@@ -1070,23 +1042,41 @@ export const pageImageLayoutSchema = z.object({
 });
 export type PageImageLayout = z.infer<typeof pageImageLayoutSchema>;
 
-/** What `Bridge.decodePageImage` is asked with: the image as fetched, before any decoding. */
-export const pageImageDecodeRequestSchema = z.object({
+/**
+ * Raw bytes. Told by its tag, not `instanceof`: a bridge runs in a realm of its own on some hosts,
+ * where the host's `Uint8Array` is not the bridge's.
+ */
+export const bytesSchema = z.custom<Uint8Array>(
+  (v) => Object.prototype.toString.call(v) === "[object Uint8Array]",
+  "must be a Uint8Array",
+);
+
+/** What `Bridge.processPageImage` is asked with: one fetched page image. */
+export const pageImageRequestSchema = z.object({
   /** The page's `imageUrl`, as the bridge emitted it. */
   url: z.string().min(1),
   /** The image response's headers, names lowercased. */
   headers: z.record(z.string(), z.string()),
   /** `Page.process.context`, or empty. */
   context: z.record(z.string(), z.string()),
+  /** The fetched image's pixel size, when its header says. Absent when the bytes don't read as an image as they came. */
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  /** The image as fetched, the bridge's own copy. Only with `images.process.bytes`. */
+  bytes: bytesSchema.optional(),
 });
-export type PageImageDecodeRequest = z.infer<typeof pageImageDecodeRequestSchema>;
+export type PageImageRequest = z.infer<typeof pageImageRequestSchema>;
 
-/** What `Bridge.layoutPageImage` is asked with: the decoded image's pixel size, plus the decode request. */
-export const pageImageLayoutRequestSchema = pageImageDecodeRequestSchema.extend({
-  width: z.number().int().positive(),
-  height: z.number().int().positive(),
+/**
+ * What `Bridge.processPageImage` answers. `bytes` replace the image (only with
+ * `images.process.bytes`); `layout` says how to draw it, its source rectangles in the pixels of the
+ * image that is served, so of the returned bytes when there are any (`imageSize` reads them).
+ */
+export const pageImageResultSchema = z.object({
+  bytes: bytesSchema.optional(),
+  layout: pageImageLayoutSchema.optional(),
 });
-export type PageImageLayoutRequest = z.infer<typeof pageImageLayoutRequestSchema>;
+export type PageImageResult = z.infer<typeof pageImageResultSchema>;
 
 /**
  * What `Bridge.resolveUrl` returns for a link it recognizes: the series it opens and, when the link

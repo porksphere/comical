@@ -329,9 +329,10 @@ export function createRouter(manager: BridgeProvider, opts: RouterOptions = {}):
   };
 
   /**
-   * A page marked `Page.process`, fetched and processed: decoded bytes, plus the bridge's layout in
-   * `PAGE_LAYOUT_HEADER`. Never redirected (the bytes have to pass through here) and never cached
-   * by a shared cache, since the layout can depend on the response that carried the bytes.
+   * A page marked `Page.process`, fetched and put to its bridge: the image, or the bytes the bridge
+   * answered with, plus its layout in `PAGE_LAYOUT_HEADER`. Never redirected (the bytes have to
+   * pass through here) and never cached by a shared cache, since the answer can depend on the
+   * response that carried the bytes.
    */
   const processedImage = async (
     info: BridgeInfo,

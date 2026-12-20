@@ -10,7 +10,7 @@
  * every member of `bridgeCapabilitySchema` — so adding a capability to the contract without mapping
  * it here fails the test rather than silently dropping methods (the drift this file once had).
  */
-import type { BridgeCapability, BridgeInfo } from "@comical/contract";
+import { type BridgeCapability, type BridgeInfo, PROCESS_PAGE_IMAGE } from "@comical/contract";
 
 /**
  * Capability → the bridge method names it enables. Every `BridgeCapability` must appear (a capability
@@ -52,8 +52,7 @@ export function methodsForBridge(info: BridgeInfo): string[] {
   if (!caps.includes("direct")) for (const m of CHAPTERED) methods.add(m);
   // Data, not a capability: the loader refuses a bridge that declares interception without the method.
   if (info.images?.intercept) methods.add("interceptImageRequest");
-  if (info.images?.process?.bytes) methods.add("decodePageImage");
-  if (info.images?.process?.layout) methods.add("layoutPageImage");
+  if (info.images?.process) methods.add(PROCESS_PAGE_IMAGE);
   if (info.linkHosts) methods.add("resolveUrl");
   if (info.migratesIds) methods.add("migrateIds");
   return [...methods];

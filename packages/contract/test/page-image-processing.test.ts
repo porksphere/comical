@@ -1,6 +1,6 @@
 /**
- * The page-image processing shapes: byte transforms, layouts, the `images.process` declaration, and
- * the image route's `process` parameter.
+ * The page-image processing shapes: the hook's request and result, layouts, the `images.process`
+ * declaration, the JSON form of the call, and the image route's `process` parameter.
  */
 import { describe, expect, test } from "bun:test";
 import {
@@ -9,29 +9,13 @@ import {
   bridgeImagesSchema,
   decodePageLayout,
   encodePageLayout,
-  pageByteTransformSchema,
+  pageImageFromWire,
   pageImageLayoutSchema,
+  pageImageRequestSchema,
+  pageImageResultSchema,
+  pageImageToWire,
   parseBridgeImagePath,
 } from "../src/index.ts";
-
-describe("pageByteTransformSchema", () => {
-  test("xor and aes-ctr, with an optional range", () => {
-    expect(pageByteTransformSchema.safeParse({ kind: "xor", key: "AAEC" }).success).toBe(true);
-    expect(pageByteTransformSchema.safeParse({ kind: "xor", key: "AAEC", offset: 4, length: 100 }).success).toBe(true);
-    expect(pageByteTransformSchema.safeParse({ kind: "aes-ctr", key: "AAAAAAAAAAAAAAAAAAAAAA==", counter: "AAAAAAAAAAAAAAAAAAAAAA==" }).success).toBe(true);
-  });
-  test("rejects unknown kinds, empty or non-base64 keys, negative ranges", () => {
-    for (const bad of [
-      { kind: "rot13" },
-      { kind: "xor", key: "" },
-      { kind: "xor", key: "not base64!" },
-      { kind: "xor", key: "AA==", offset: -1 },
-      { kind: "aes-ctr", key: "AA==" },
-    ]) {
-      expect(pageByteTransformSchema.safeParse(bad).success).toBe(false);
-    }
-  });
-});
 
 describe("pageImageLayoutSchema", () => {
   const copy = { op: "copy", src: { x: 0, y: 0, w: 10, h: 10 }, dst: { x: 10, y: 0, w: 10, h: 10 } };
@@ -53,10 +37,53 @@ describe("pageImageLayoutSchema", () => {
 });
 
 describe("images.process", () => {
-  test("declares bytes, layout or both — never neither", () => {
-    expect(bridgeImagesSchema.safeParse({ hosts: ["cdn.example"], process: { layout: true } }).success).toBe(true);
-    expect(bridgeImagesSchema.safeParse({ hosts: ["cdn.example"], process: { bytes: true, layout: true } }).success).toBe(true);
-    expect(bridgeImagesSchema.safeParse({ hosts: ["cdn.example"], process: {} }).success).toBe(false);
+  test("declares the hook, with or without bytes", () => {
+    expect(bridgeImagesSchema.parse({ hosts: ["cdn.example"], process: {} }).process).toEqual({});
+    expect(bridgeImagesSchema.parse({ hosts: ["cdn.example"], process: { bytes: true } }).process).toEqual({ bytes: true });
+    expect(bridgeImagesSchema.parse({ hosts: ["cdn.example"] }).process).toBeUndefined();
+    expect(bridgeImagesSchema.safeParse({ hosts: ["cdn.example"], process: { bytes: "yes" } }).success).toBe(false);
+  });
+});
+
+describe("processPageImage request and result", () => {
+  const req = { url: "https://cdn.example/1.webp", headers: {}, context: {} };
+  test("a request with or without a size and bytes", () => {
+    expect(pageImageRequestSchema.safeParse(req).success).toBe(true);
+    const bytes = Uint8Array.from([1, 2, 3]);
+    expect(pageImageRequestSchema.parse({ ...req, width: 10, height: 20, bytes }).bytes).toBe(bytes);
+    expect(pageImageRequestSchema.safeParse({ ...req, width: 0, height: 20 }).success).toBe(false);
+  });
+  test("bytes are a Uint8Array and nothing like one", () => {
+    for (const bad of ["AQID", [1, 2, 3], new ArrayBuffer(3), new Uint16Array(3), { length: 3 }]) {
+      expect(pageImageResultSchema.safeParse({ bytes: bad }).success).toBe(false);
+    }
+    expect(pageImageResultSchema.safeParse({ bytes: new Uint8Array(3) }).success).toBe(true);
+  });
+  test("a result is bytes, a layout, both or neither", () => {
+    const layout = { width: 10, height: 10, ops: [] };
+    expect(pageImageResultSchema.safeParse({}).success).toBe(true);
+    expect(pageImageResultSchema.safeParse({ layout }).success).toBe(true);
+    expect(pageImageResultSchema.safeParse({ bytes: new Uint8Array(1), layout }).success).toBe(true);
+    expect(pageImageResultSchema.safeParse({ layout: { ...layout, width: 0 } }).success).toBe(false);
+  });
+});
+
+describe("the call as JSON", () => {
+  test("bytes cross as base64 and come back the same", () => {
+    const bytes = Uint8Array.from({ length: 1000 }, (_, i) => (i * 31) & 255);
+    const req = { url: "u", headers: { a: "b" }, context: {}, width: 4, height: 5, bytes };
+    const text = JSON.stringify([pageImageToWire(req)]);
+    expect(text).not.toContain('"0":');
+    const back = pageImageFromWire<typeof req>((JSON.parse(text) as unknown[])[0]);
+    expect(back).toEqual(req);
+    expect(pageImageRequestSchema.safeParse(back).success).toBe(true);
+  });
+  test("nothing to carry passes through untouched", () => {
+    const layoutOnly = { layout: { width: 1, height: 1, ops: [] } };
+    expect(pageImageToWire(layoutOnly)).toBe(layoutOnly);
+    expect(pageImageToWire(null)).toBeNull();
+    expect(pageImageFromWire(null)).toBeNull();
+    expect(pageImageFromWire<typeof layoutOnly>(layoutOnly)).toBe(layoutOnly);
   });
 });
 

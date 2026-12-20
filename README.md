@@ -184,29 +184,44 @@ The route redirects when the resolved request needs no headers and proxies when 
 any URL (original or intercepted) off `images.hosts`, and maps a `rateLimitedMessage` thrown by the
 interceptor to a 429. `images` supersedes `assetProxy` and `resolvePage`, which keep working.
 
-**Processed page images.** Some sources serve page images that can't be shown as fetched:
-encrypted, or cut into pieces and reassembled out of order. A bridge marks such a page
-`Page.process` (with an optional `context` of strings it wants back later) and declares which steps
-it implements in `images.process`:
+**Processed page images.** A bridge can have a say in how a page's image is shown. It marks such
+a page `Page.process` (with an optional `context` of strings it wants back later) and declares the
+hook in `images.process`:
 
 ```ts
-images: { hosts: ["cdn.example.com"], process: { bytes: true, layout: true } }
+images: { hosts: ["cdn.example.com"], process: {} }               // size and response only
+images: { hosts: ["cdn.example.com"], process: { bytes: true } }  // the image itself, too
 
-decodePageImage({ url, headers, context }) → PageByteTransform[] | null      // images.process.bytes
-layoutPageImage({ url, width, height, headers, context }) → PageImageLayout | null  // .layout
+processPageImage({ url, headers, context, width?, height?, bytes? }) → { bytes?, layout? } | null
 ```
 
-A marked page always goes through the image route, which fetches it, applies the byte transforms
-(`xor`, `aes-ctr` — data the core runs in plain JS, identically on every host), reads the decoded
-image's size from its header, asks for the layout, checks every rectangle lies inside its image,
-and serves the decoded bytes with the layout in the `Comical-Page-Layout` header
-(`encodePageLayout` / `decodePageLayout`). A layout is an output size and a list of draw operations
-(`copy` a source rectangle to a destination rectangle; new operations are new variants). The
-**client** draws it, natively, once, where it decodes the image; the host does no pixel work.
-`headers` are the image response's own, so a bridge can lay out from what the response says, not
-just from what it knew when it listed the pages. `@comical/sdk`'s `tileLayout` and `stripLayout`
-build the two common layouts. Downloads keep the decoded bytes and the layout beside them, and a
-downloaded page's file is served with the same header.
+A marked page always goes through the image route, which fetches it, reads its size from its header
+(`imageSize`) and asks the bridge once. What the bridge answers is served:
+
+- **`layout`** — an output size and a list of draw operations (`copy` a source rectangle to a
+  destination rectangle; new operations are new variants). The route checks every rectangle lies
+  inside its image and sends the layout in the `Comical-Page-Layout` header (`encodePageLayout` /
+  `decodePageLayout`). The **client** draws it, natively, once, where it decodes the image; the host
+  does no pixel work. Without `bytes` this is all a bridge can answer, and the call is arithmetic:
+  nothing but the size, the response's headers and the page's context travels.
+- **`bytes`** — only for a bridge that declares `bytes`. It is handed the image as fetched (its own
+  copy) and may answer with bytes of its own, which are served in the image's place. What it does
+  to them is the bridge's code alone: the core and the hosts hold none of it, and know nothing
+  about any source's format. A layout returned with them is in the pixels of the returned image
+  (`imageSize` is exported for a bridge to read them).
+
+`headers` are the image response's own, so a bridge can work from what the response says, not just
+from what it knew when it listed the pages. `@comical/sdk`'s `tileLayout` and `stripLayout` build
+two common layouts. Downloads keep the served bytes and the layout beside them, and a downloaded
+page's file is served with the same header.
+
+Where a bridge runs in the host's own process (`host-server` on Bun or Node, Electron) the bytes
+are passed as they are. On the phones the bridge runs in another engine behind a channel that
+carries JSON text (`comical_call`), so there the bytes cross as base64, both ways
+(`pageImageToWire` / `pageImageFromWire`, called by `host-rn`'s proxy on one side and
+`host-native`'s harness on the other). That costs time for every megabyte, in engines with no JIT;
+carrying them as binary is planned, and replaces exactly those two call sites and the native
+contexts' argument passing. A bridge that declares no `bytes` never pays it.
 
 **Web checks.** Some sources answer with an anti-bot check that only a person can pass. The
 runtime's network layer recognizes one (Cloudflare's documented `cf-mitigated: challenge` header; a

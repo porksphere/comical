@@ -12,10 +12,8 @@ import type {
   IdMigrationRequest,
   IdMigrationResult,
   ImageRequest,
-  PageByteTransform,
-  PageImageDecodeRequest,
-  PageImageLayout,
-  PageImageLayoutRequest,
+  PageImageRequest,
+  PageImageResult,
   LinkTarget,
   Page,
   PageThumbnail,
@@ -161,18 +159,14 @@ export interface Bridge {
   // ---- Page image processing (`BridgeInfo.images.process`) ----
 
   /**
-   * How to decode the bytes of a page marked `Page.process`, given the response it came in: byte
-   * transforms the host applies in order (`images.process.bytes`). Null when this image needs none.
-   * Called once per fetch of the image, after it arrives and before it is measured.
+   * One fetched image of a page marked `Page.process`: what to serve in its place and how to draw
+   * it. Asked with the image's size and response, and with its bytes for a bridge that declares
+   * `images.process.bytes`. Null, or an empty answer, shows the image as it came. Called once per
+   * fetch of the image; without bytes keep it to arithmetic. The bytes are the host's array: where
+   * a bridge runs in a realm of its own they are not `instanceof` its `Uint8Array` (the SDK's
+   * `defineBridge` hands them over as one).
    */
-  decodePageImage?(req: PageImageDecodeRequest): Promise<PageByteTransform[] | null>;
-
-  /**
-   * How to draw a page marked `Page.process`, given its decoded pixel size and response
-   * (`images.process.layout`): the operations the client draws, natively, to show it. Null when this
-   * image is shown as is. Keep it to arithmetic: it runs once per fetch of the image.
-   */
-  layoutPageImage?(req: PageImageLayoutRequest): Promise<PageImageLayout | null>;
+  processPageImage?(req: PageImageRequest): Promise<PageImageResult | null>;
 
   // ---- Links ----
 
