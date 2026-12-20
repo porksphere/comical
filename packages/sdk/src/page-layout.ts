@@ -1,5 +1,5 @@
 /**
- * Building a `PageImageLayout` (`Bridge.layoutPageImage`) for the two common ways a page image is cut
+ * Building a `PageImageLayout` (for `Bridge.processPageImage`) for two common ways a page image is cut
  * up: a grid of tiles, or horizontal strips. Plain geometry; a layout of any other shape is just its
  * own list of copies.
  */

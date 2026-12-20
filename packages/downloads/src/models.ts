@@ -63,7 +63,7 @@ export const downloadedPageSchema = z.object({
   headers: z.record(z.string(), z.string()).optional(),
   /**
    * A processed page's layout (`Page.process`), as the image route served it with these bytes: the
-   * bytes are stored decoded but not laid out — the host does no pixel work — so serving the file
+   * bytes are stored as served, not laid out — the host does no pixel work — so serving the file
    * offline hands the client the same layout to draw.
    */
   layout: pageImageLayoutSchema.optional(),

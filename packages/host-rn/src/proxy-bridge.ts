@@ -8,7 +8,7 @@
  * a dynamic method bag, so it can't be statically shown to satisfy every optional `Bridge` method,
  * but the router only ever gates on presence then calls — exactly what this supports.
  */
-import type { BridgeInfo, SettingDescriptor } from "@comical/contract";
+import { type BridgeInfo, PROCESS_PAGE_IMAGE, type SettingDescriptor, pageImageFromWire, pageImageToWire } from "@comical/contract";
 import type { LoadedBridge } from "@comical/core/loader";
 import type { NativeBridgeRuntime } from "./types.ts";
 
@@ -31,8 +31,12 @@ export function buildProxyBridge(
     // synchronously and immediately `.filter()`s it, so a Promise there throws "undefined is not a
     // function". Never marshal these two.
     if (method === "getSettings" || method === "info") continue;
+    // The one method whose arguments and result aren't JSON as they stand: its image bytes cross as
+    // base64, both ways (see `pageImageToWire`).
+    const binary = method === PROCESS_PAGE_IMAGE;
     bridge[method] = async (...args: unknown[]): Promise<unknown> => {
-      const raw = await native.callBridge(id, method, JSON.stringify(args));
+      const sent = binary ? [pageImageToWire(args[0] as object)] : args;
+      const raw = await native.callBridge(id, method, JSON.stringify(sent));
       // `callBridge` honors a `Promise<string>` contract of valid JSON — a void method serializes to
       // "null" (see host-native `comical_call`). An empty/absent result is void. The literal string
       // "undefined" is ONLY defensively tolerated for an older native harness that mis-serialized a
@@ -40,7 +44,8 @@ export function buildProxyBridge(
       // which must round-trip to a real `null` (e.g. getLibrary's "no library store") — so it is not
       // special-cased here.
       if (raw == null || raw === "" || raw === "undefined") return undefined;
-      return JSON.parse(raw) as unknown;
+      const parsed = JSON.parse(raw) as unknown;
+      return binary ? pageImageFromWire(parsed) : parsed;
     };
   }
   return bridge as unknown as LoadedBridge;

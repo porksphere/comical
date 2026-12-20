@@ -12,6 +12,8 @@ import type {
   IdMigrationRequest,
   IdMigrationResult,
   ImageRequest,
+  PageImageRequest,
+  PageImageResult,
   LinkTarget,
   Page,
   PageThumbnail,
@@ -153,6 +155,18 @@ export interface Bridge {
    * off, throw a `rateLimitedMessage` error, as from any other method.
    */
   interceptImageRequest?(url: string): Promise<ImageRequest>;
+
+  // ---- Page image processing (`BridgeInfo.images.process`) ----
+
+  /**
+   * One fetched image of a page marked `Page.process`: what to serve in its place and how to draw
+   * it. Asked with the image's size and response, and with its bytes for a bridge that declares
+   * `images.process.bytes`. Null, or an empty answer, shows the image as it came. Called once per
+   * fetch of the image; without bytes keep it to arithmetic. The bytes are the host's array: where
+   * a bridge runs in a realm of its own they are not `instanceof` its `Uint8Array` (the SDK's
+   * `defineBridge` hands them over as one).
+   */
+  processPageImage?(req: PageImageRequest): Promise<PageImageResult | null>;
 
   // ---- Links ----
 
