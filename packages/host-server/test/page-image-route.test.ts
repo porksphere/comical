@@ -21,8 +21,8 @@ const PNG = Uint8Array.from([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52,
   0, 0, 0, 40, 0, 0, 0, 20, 8, 6, 0, 0, 0, 0, 0, 0, 0,
 ]);
-const KEY = 0x5a;
-const SCRAMBLED = PNG.map((b) => b ^ KEY);
+const PACK = 0x5a;
+const PACKED = PNG.map((b) => b ^ PACK);
 
 const SWAP: PageImageLayout = {
   width: 40,
@@ -42,8 +42,8 @@ beforeAll(() => {
     fetch: (req) => {
       const path = new URL(req.url).pathname;
       if (path === "/plain.png") return new Response(PNG, { headers: { "Content-Type": "image/png" } });
-      if (path === "/enc.bin") {
-        return new Response(SCRAMBLED, { headers: { "Content-Type": "application/octet-stream", "X-Key": String(KEY) } });
+      if (path === "/packed.bin") {
+        return new Response(PACKED, { headers: { "Content-Type": "application/octet-stream", "X-Pack": String(PACK) } });
       }
       return new Response("gone", { status: 404 });
     },
@@ -77,24 +77,24 @@ function serve(images: BridgeImages, hook: Hook) {
   };
 }
 
-/** A bridge that works on the bytes itself, with a key the response carried. */
-const unscramble = (req: PageImageRequest) => {
-  const key = Number(req.headers["x-key"]);
-  return req.bytes!.map((b) => b ^ key);
+/** A bridge that works on the bytes itself, with a value the response carried. */
+const unpack = (req: PageImageRequest) => {
+  const pack = Number(req.headers["x-pack"]);
+  return req.bytes!.map((b) => b ^ pack);
 };
 
 describe("processed page images", () => {
   test("hands the bridge the bytes and serves the ones it answers with, laid out", async () => {
-    const s = serve({ hosts: ["127.0.0.1"], process: { bytes: true } }, async (req) => ({ bytes: unscramble(req), layout: SWAP }));
+    const s = serve({ hosts: ["127.0.0.1"], process: { bytes: true } }, async (req) => ({ bytes: unpack(req), layout: SWAP }));
     try {
-      const res = await s.get(`${origin}/enc.bin`, { chapter: "7" });
+      const res = await s.get(`${origin}/packed.bin`, { chapter: "7" });
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toBe("image/png");
       expect(new Uint8Array(await res.arrayBuffer())).toEqual(PNG);
       expect(decodePageLayout(res.headers.get(PAGE_LAYOUT_HEADER))).toEqual(SWAP);
       expect(s.calls).toHaveLength(1);
       // The bridge sees the response's headers (lowercased), its context and the image as fetched.
-      expect(s.calls[0]).toMatchObject({ url: `${origin}/enc.bin`, context: { chapter: "7" }, headers: { "x-key": "90" }, bytes: SCRAMBLED });
+      expect(s.calls[0]).toMatchObject({ url: `${origin}/packed.bin`, context: { chapter: "7" }, headers: { "x-pack": "90" }, bytes: PACKED });
       expect(s.calls[0]!.width).toBeUndefined();
     } finally {
       s.stop();
@@ -152,7 +152,7 @@ describe("processed page images", () => {
   test("an image whose size can't be read can't be laid out", async () => {
     const s = serve({ hosts: ["127.0.0.1"], process: {} }, async () => ({ layout: SWAP }));
     try {
-      expect((await s.get(`${origin}/enc.bin`, {})).status).toBeGreaterThanOrEqual(500);
+      expect((await s.get(`${origin}/packed.bin`, {})).status).toBeGreaterThanOrEqual(500);
       expect(s.calls[0]!.width).toBeUndefined();
     } finally {
       s.stop();

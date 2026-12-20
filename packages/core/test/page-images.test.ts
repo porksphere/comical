@@ -45,7 +45,7 @@ describe("processPageImage", () => {
   });
 
   test("with bytes: the bridge's bytes are served, and its layout is checked against them", async () => {
-    const scrambled = PNG.map((b) => b ^ 0x5a);
+    const packed = PNG.map((b) => b ^ 0x5a);
     const seen: PageImageRequest[] = [];
     const out = await processPageImage({
       ...base,
@@ -56,11 +56,11 @@ describe("processPageImage", () => {
           return { bytes: req.bytes!.map((b) => b ^ 0x5a), layout: LAYOUT };
         },
       },
-      bytes: scrambled,
+      bytes: packed,
     });
     expect(out).toEqual({ bytes: PNG, layout: LAYOUT, format: "png" });
     // Nothing to measure before the bridge has worked on it, so no size is sent.
-    expect(seen).toEqual([{ ...asked, bytes: scrambled }]);
+    expect(seen).toEqual([{ ...asked, bytes: packed }]);
   });
 
   test("the bridge works on a copy: writing to what it was handed changes nothing", async () => {
