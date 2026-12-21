@@ -357,9 +357,9 @@ export class Library {
    * into collections, an ordinary organizing action — deleting a collection — can reach this, and
    * destroying read state as a side effect of tidying shelves is indefensible: it is the one thing
    * here the user cannot get back, while everything else is a cache the next sync refills. Keeping
-   * it also means re-collecting a series puts the reader back where they were, which is how Mihon
-   * and Suwayomi behave (a non-favourite manga keeps its chapter read state; only an explicit
-   * database clean-up reaps it). The cost is orphaned progress documents for series the user never
+   * it also means re-collecting a series puts the reader back where they were, which is how
+   * established readers behave (a series out of the library keeps its chapter read state; only an
+   * explicit database clean-up reaps it). The cost is orphaned progress documents for series the user never
    * returns to — cheap, inert, and swept deliberately rather than silently (followups §9).
    *
    * What does go: the offline detail and chapter caches (re-fetchable), the activity feed (noise
@@ -2055,7 +2055,7 @@ interface ResumeChapter {
  * order, past the furthest one read. Reopening an early chapter (a re-read, a stray tap) therefore
  * never drags resume back to it; only unmarking read chapters does.
  *
- * Past the furthest read, not simply the first unread (Mihon's rule): real read marks have gaps —
+ * Past the furthest read, not simply the first unread: real read marks have gaps —
  * a skipped prologue, extras, a stretch read elsewhere — and the first unread then sits hundreds of
  * chapters behind where the reader actually is. A gap behind the furthest read is never offered.
  *

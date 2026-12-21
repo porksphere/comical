@@ -49,7 +49,7 @@ the user is authorized to use.
 | Term | Meaning |
 |------|---------|
 | **Runtime** | The content-neutral engine — `@comical/core`. Ships no backends, no content. |
-| **Bridge** | A TypeScript/JS plugin that implements the `Bridge` interface, translating one backend's API or HTML into the neutral data model. What Tachiyomi/Paperback call a "source." |
+| **Bridge** | A TypeScript/JS plugin that implements the `Bridge` interface, translating one backend's API or HTML into the neutral data model. What other readers call a "source" or an "extension." |
 | **Backend** | The user-supplied server or site a bridge talks to — a Komga instance, a Kavita library, an OPDS feed, or a site the user is authorized to use. URL and credentials are always user-configured, never baked into a bridge. |
 | **Host adapter** | The per-platform layer that provides real capabilities (HTTP, storage, logging) to the core. One adapter per runtime environment. |
 | **Host capability API** | The interface a host adapter implements (`network.request`, `storage`, `log`). The only contact surface between the sandbox and the outside world. |

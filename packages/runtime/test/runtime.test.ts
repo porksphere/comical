@@ -520,7 +520,7 @@ describe("syncEntryToTrackers — status", () => {
   });
 
   test("trigger A: reaching the tracker's own total completes a series the bridge calls unknown", async () => {
-    // No usable publication status, so trigger B can never fire — this is the Mihon/Aidoku rule.
+    // No usable publication status, so trigger B can never fire: completion then rests on the tracker's total alone.
     const { runtime, updateCalls } = await setup({
       chapters: [ch("c20", 20)],
       link: { totalChapters: 20, status: "reading" },

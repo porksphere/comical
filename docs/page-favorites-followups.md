@@ -160,8 +160,8 @@ therefore leaves one progress document sitting in the store forever.
 
 Accepted: the documents are small, inert (nothing reads them until the series is re-collected), and
 the alternative — reaping them on uncollect — is precisely the behaviour that made this a problem.
-Mihon has the same shape and the same answer: non-favourite rows persist until a manual "clean up
-database".
+Established readers have the same shape and the same answer: rows for series out of the library
+persist until a manual database clean-up.
 
 `resetProgress(key)` / `DELETE /library/collected/series/{b}/{s}/progress` is the per-series lever,
 and works on an uncollected series specifically so orphans are reachable. What does not exist is

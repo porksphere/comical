@@ -47,9 +47,9 @@ and carries no collision.
    state. **Progress and tracker links survive**; only the caches (offline detail, chapter list,
    cover) and the activity feed go. Destroying read progress as a side effect of an *organizing*
    action is indefensible — it is the one thing the user cannot re-derive, and deleting a shelf is
-   not a statement about what you have read. Mihon and Suwayomi draw the line in the same place:
-   their `favorite`/`inLibrary` bit is separate from category membership, and chapter read state
-   hangs off the manga row, reaped only by an explicit database clean-up. `resetProgress` is our
+   not a statement about what you have read. Established readers draw the line in the same place:
+   the bit that says a series is in the library is separate from category membership, and chapter
+   read state hangs off the series row, reaped only by an explicit database clean-up. `resetProgress` is our
    equivalent explicit lever, and it works on an uncollected series so orphans stay reclaimable.
    The residual edge the app should still confirm: the series leaves the grid.
    Reading a series in NO collection records per-chapter progress like any other read — progress
