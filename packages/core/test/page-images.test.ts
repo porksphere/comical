@@ -141,7 +141,7 @@ const host = (): HostCapabilities => ({
   settings: {},
 });
 const bundle = (images: BridgeImages | undefined, methods: string) => `module.exports = { default: () => ({
-  info: ${JSON.stringify({ id: "proc", name: "Proc", version: "0.0.0", contractVersion: "2.1.0", languages: ["en"], nsfw: false, capabilities: [], ...(images ? { images } : {}) })},
+  info: ${JSON.stringify({ id: "proc", name: "Proc", version: "0.0.0", contractVersion: "2.2.0", languages: ["en"], nsfw: false, capabilities: [], ...(images ? { images } : {}) })},
   getSeriesDetails: async (id) => ({ id, title: id }),
   getChapters: async () => [],
   getChapterPages: async () => [
@@ -155,6 +155,14 @@ const METHOD = `processPageImage: async (req) => ({ layout: { width: req.width, 
 describe("loader and image router", () => {
   test("a declaration without the method is refused at load", async () => {
     await expect(loadBridge({ code: bundle(IMAGES, ""), capabilities: host() })).rejects.toThrow(/images.process but no processPageImage/);
+  });
+
+  test("a bridge that targets the hook's contract loads here, and a runtime from before it refuses it", async () => {
+    const code = bundle(IMAGES, METHOD);
+    expect((await loadBridge({ code, capabilities: host() })).info.contractVersion).toBe("2.2.0");
+    await expect(loadBridge({ code, capabilities: host(), runtimeContractVersion: "2.1.0" })).rejects.toThrow(
+      /targets contract 2\.2\.0, incompatible with runtime 2\.1\.0/,
+    );
   });
 
   test("marked pages always take the image route, with their context; others stay direct", async () => {

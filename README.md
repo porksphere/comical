@@ -210,6 +210,10 @@ A marked page always goes through the image route, which fetches it, reads its s
   about any source's format. A layout returned with them is in the pixels of the returned image
   (`imageSize` is exported for a bridge to read them).
 
+The hook is contract 2.2. A bridge that implements it declares `contractVersion: "2.2.0"`, so an
+app from before the hook lists it as needing a newer app and keeps the version it has installed,
+where it would otherwise take an update it cannot load.
+
 `headers` are the image response's own, so a bridge can work from what the response says, not just
 from what it knew when it listed the pages. `@comical/sdk`'s `tileLayout` and `stripLayout` build
 two common layouts. Downloads keep the served bytes and the layout beside them, and a downloaded

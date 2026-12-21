@@ -156,7 +156,7 @@ export interface Bridge {
    */
   interceptImageRequest?(url: string): Promise<ImageRequest>;
 
-  // ---- Page image processing (`BridgeInfo.images.process`) ----
+  // ---- Page image processing (`BridgeInfo.images.process`, contract 2.2) ----
 
   /**
    * One fetched image of a page marked `Page.process`: what to serve in its place and how to draw
