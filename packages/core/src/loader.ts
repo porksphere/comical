@@ -4,6 +4,7 @@
  * timeout and output validation.
  */
 import {
+  webCheckStorageKey,
   type Bridge,
   type BridgeFactory,
   type BridgeInfo,
@@ -12,6 +13,7 @@ import {
   type CommentPage,
   type CommentsRequest,
   type ListRequest,
+  type Page,
   type PagedRequest,
   type SearchRequest,
   type SeriesEntry,
@@ -24,6 +26,8 @@ import {
   filterSchema,
   filterValueSchema,
   imageRequestSchema,
+  pageImageRequestSchema,
+  pageImageResultSchema,
   linkTargetSchema,
   idMigrationRequestSchema,
   idMigrationResultSchema,
@@ -58,7 +62,7 @@ import {
 } from "./errors.ts";
 import type { BundleEvaluator } from "./evaluator.ts";
 import { createImageRouter } from "./images.ts";
-import { createGatedNetwork, type GatedNetwork, type GatedNetworkOptions } from "./net/gated-network.ts";
+import { type BridgeSession, createGatedNetwork, type GatedNetwork, type GatedNetworkOptions } from "./net/gated-network.ts";
 import type { RateLimitOptions } from "./net/rate-limiter.ts";
 import { normalizeSettingsForm, resolveSettings } from "./settings.ts";
 
@@ -129,8 +133,33 @@ export interface LoadBridgeOptions {
   runtimeContractVersion?: string;
 }
 
-/** A fully-wrapped bridge: same surface as `Bridge`, but timeout-bounded and output-validated. */
-export type LoadedBridge = Bridge;
+/**
+ * A fully-wrapped bridge: same surface as `Bridge`, but timeout-bounded and output-validated, plus
+ * the host-only session methods (the bridge's cookie jar; see `BridgeSession`). They're optional in
+ * the type because providers that wrap a bridge elsewhere (a native engine's proxy) may not offer them.
+ */
+export type LoadedBridge = Bridge & Partial<BridgeSession>;
+
+/** The secure-storage key the bridge's cookie jar is kept under; the bridge never sees it. */
+export const COOKIE_JAR_KEY = "comical:cookie-jar";
+
+/** `storage` with the cookie jar's key kept out of the bridge's reach. */
+function withoutJarKey(storage: HostCapabilities["storage"]): HostCapabilities["storage"] {
+  const secure = storage.secure;
+  if (!secure) return storage;
+  const guard = (key: string) => {
+    if (key === COOKIE_JAR_KEY) throw new Error(`storage key "${COOKIE_JAR_KEY}" is reserved`);
+  };
+  return {
+    ...storage,
+    secure: {
+      get: (key) => (key === COOKIE_JAR_KEY ? Promise.resolve(undefined) : secure.get(key)),
+      set: (key, value) => (guard(key), secure.set(key, value)),
+      delete: (key) => (guard(key), secure.delete(key)),
+      keys: async () => (await secure.keys()).filter((k) => k !== COOKIE_JAR_KEY),
+    },
+  };
+}
 
 export async function loadBridge(opts: LoadBridgeOptions): Promise<LoadedBridge> {
   const limits = { ...DEFAULT_LIMITS, ...opts.limits };
@@ -150,10 +179,18 @@ export async function loadBridge(opts: LoadBridgeOptions): Promise<LoadedBridge>
   // 2. Gate the network capability (rate-limit + cache) before the bridge can touch it.
   //    `settings` is a mutable copy so defaults/coercions applied after instantiation are visible
   //    to the bridge, which reads `host.settings` lazily by reference.
-  const gatedNetwork = createGatedNetwork(opts.capabilities.network, opts.network ?? {});
+  // Older hosts and test doubles may hand over storage without its secure namespace.
+  const secure = opts.capabilities.storage?.secure as HostCapabilities["storage"]["secure"] | undefined;
+  const defaultUserAgent = opts.capabilities.getDefaultUserAgent?.();
+  const gatedNetwork = createGatedNetwork(opts.capabilities.network, {
+    ...(secure ? { cookieStore: { load: () => secure.get(COOKIE_JAR_KEY), save: (v: string) => secure.set(COOKIE_JAR_KEY, v) } } : {}),
+    ...(defaultUserAgent ? { defaultUserAgent } : {}),
+    ...(opts.network ?? {}),
+  });
   const gated: HostCapabilities = {
     ...opts.capabilities,
     network: gatedNetwork.network,
+    ...(opts.capabilities.storage ? { storage: withoutJarKey(opts.capabilities.storage) } : {}),
     settings: { ...opts.capabilities.settings },
   };
 
@@ -199,6 +236,9 @@ export async function loadBridge(opts: LoadBridgeOptions): Promise<LoadedBridge>
   }
   if (info.images?.intercept && typeof raw.interceptImageRequest !== "function") {
     throw new BridgeContractError(`bridge "${info.id}" declares images.intercept but no interceptImageRequest`);
+  }
+  if (info.images?.process && typeof raw.processPageImage !== "function") {
+    throw new BridgeContractError(`bridge "${info.id}" declares images.process but no processPageImage`);
   }
   if (info.linkHosts && typeof raw.resolveUrl !== "function") {
     throw new BridgeContractError(`bridge "${info.id}" declares linkHosts but no resolveUrl`);
@@ -250,7 +290,18 @@ export async function loadBridge(opts: LoadBridgeOptions): Promise<LoadedBridge>
   }
 
   // 6. Wrap every method with timeout + output validation.
-  return wrapBridge(raw, info, limits, gatedNetwork, opts.capabilities.log);
+  const loaded = wrapBridge(raw, info, limits, gatedNetwork, opts.capabilities.log);
+  loaded.sessionCookies = (url) => gatedNetwork.session.sessionCookies(url);
+  loaded.importCookies = async (url, cookies, userAgent, values) => {
+    await gatedNetwork.session.importCookies(url, cookies, userAgent);
+    if (values && secure) for (const [name, value] of Object.entries(values)) await secure.set(webCheckStorageKey(name), value);
+  };
+  loaded.clearCookies = async (url) => {
+    await gatedNetwork.session.clearCookies(url);
+    // Page-storage values aren't kept per site; forgetting a site's session forgets them all.
+    if (secure) for (const key of await secure.keys()) if (key.startsWith(webCheckStorageKey(""))) await secure.delete(key);
+  };
+  return loaded;
 }
 
 /**
@@ -321,6 +372,14 @@ function wrapBridge(
   const images = createImageRouter(info);
   const routed = <T>(result: Promise<T>, rewrite: (value: T) => T): Promise<T> =>
     images ? result.then(rewrite) : result;
+  // A page marked for processing by a bridge that declares no processing is just a page.
+  const pageList = (result: Promise<Page[]>): Promise<Page[]> =>
+    info.images?.process
+      ? result
+      : result.then((pages) => {
+          for (const p of pages) delete p.process;
+          return pages;
+        });
   const routeEntries = <T extends { items: SeriesEntry[] }>(page: T): T => {
     for (const item of page.items) images!.entry(item);
     return page;
@@ -350,7 +409,7 @@ function wrapBridge(
     bridge.getChapters = (id) =>
       call("getChapters", z.array(chapterSchema), () => raw.getChapters!(id));
     bridge.getChapterPages = (m, c) =>
-      routed(call("getChapterPages", z.array(pageSchema), () => raw.getChapterPages!(m, c)), (p) => images!.pages(p));
+      routed(pageList(call("getChapterPages", z.array(pageSchema), () => raw.getChapterPages!(m, c))), (p) => images!.pages(p));
 
     if (raw.checkForUpdates) {
       bridge.checkForUpdates = async (seriesIds) => {
@@ -449,7 +508,7 @@ function wrapBridge(
   }
   if (raw.getSeriesPages) {
     bridge.getSeriesPages = (id) =>
-      routed(call("getSeriesPages", z.array(pageSchema), () => raw.getSeriesPages!(id)), (p) => images!.pages(p));
+      routed(pageList(call("getSeriesPages", z.array(pageSchema), () => raw.getSeriesPages!(id))), (p) => images!.pages(p));
   }
   if (raw.resolvePage) {
     bridge.resolvePage = (seriesId, hash, gidRef) =>
@@ -466,6 +525,13 @@ function wrapBridge(
     bridge.interceptImageRequest = (url) =>
       call("interceptImageRequest", imageRequestSchema, () =>
         raw.interceptImageRequest!(validateInput(z.string().min(1), url, "image url")),
+      );
+  }
+  // Declared, not sniffed: an undeclared processing method is never called.
+  if (info.images?.process && raw.processPageImage) {
+    bridge.processPageImage = (req) =>
+      call("processPageImage", pageImageResultSchema.nullable(), () =>
+        raw.processPageImage!(validateInput(pageImageRequestSchema, req, "page image request")),
       );
   }
   if (raw.resolveUrl) {

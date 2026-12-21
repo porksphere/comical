@@ -6,7 +6,6 @@ export * from "@comical/contract";
 export * from "./bridge-base.ts";
 export * from "./tracker-base.ts";
 export * from "./settings.ts";
-export * from "./base64.ts";
 export * from "./cursor.ts";
 export * from "./comment-body.ts";
 export * from "./lang.ts";

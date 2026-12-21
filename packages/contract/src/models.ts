@@ -430,6 +430,21 @@ export const pageThumbnailSchema = z.discriminatedUnion("kind", [
 export type PageThumbnail = z.infer<typeof pageThumbnailSchema>;
 
 /**
+ * Marks a page whose image is not shown as its source serves it: the bridge has a say first. The
+ * image is fetched through the host's image route, which asks the bridge's `processPageImage`
+ * (declared in `BridgeInfo.images.process`) and serves what it answers: the image's bytes, the
+ * bridge's own if it returned any, and a layout for the client to draw. See
+ * {@link pageImageResultSchema}.
+ *
+ * `context` is whatever the bridge will want then, set while it builds the page list; it comes back
+ * verbatim with the processing call for this page.
+ */
+export const pageProcessSchema = z.object({
+  context: z.record(z.string(), z.string()).optional(),
+});
+export type PageProcess = z.infer<typeof pageProcessSchema>;
+
+/**
  * A single readable page. A bridge emits the source's real `imageUrl` and declares what fetching it
  * needs in `BridgeInfo.images`; hosts may hand clients a server-relative path instead (the image
  * route, or the older `/bridges/…/page-image/…` and `/img-proxy` paths). `headers` carry any
@@ -441,6 +456,8 @@ export const pageSchema = z.object({
   /** Optional cheaper preview variant (image URL or sprite-sheet slice metadata). */
   thumbnail: pageThumbnailSchema.optional(),
   headers: z.record(z.string(), z.string()).optional(),
+  /** Set when the page's image needs processing before display. See {@link pageProcessSchema}. */
+  process: pageProcessSchema.optional(),
 });
 export type Page = z.infer<typeof pageSchema>;
 
@@ -981,6 +998,13 @@ export const bridgeImagesSchema = z
     hosts: z.array(z.string().min(1)).min(1),
     headers: z.record(z.string(), z.string()).optional(),
     intercept: z.array(z.string().min(1)).min(1).optional(),
+    /**
+     * This bridge implements `processPageImage` for pages marked `Page.process`. Declared, not
+     * sniffed, because a host may reach the bridge through a proxy on which every method looks
+     * present. `bytes` asks for the image itself with each call, and lets the bridge answer with
+     * bytes of its own; without it only the image's size and response travel, which costs nothing.
+     */
+    process: z.object({ bytes: z.boolean().optional() }).optional(),
   })
   .refine(
     (v) => (v.intercept ?? []).every((i) => v.hosts.some((h) => coversHost(i.toLowerCase(), h.toLowerCase()))),
@@ -1001,6 +1025,79 @@ export const imageRequestSchema = z.object({
   headers: z.record(z.string(), z.string()).optional(),
 });
 export type ImageRequest = z.infer<typeof imageRequestSchema>;
+
+/** Largest processed image a layout may produce, per side, in pixels. */
+export const MAX_PAGE_IMAGE_SIDE = 32_768;
+/** Most draw operations one layout may hold — it travels in a response header (see `PAGE_LAYOUT_HEADER`). */
+export const MAX_PAGE_IMAGE_OPS = 256;
+
+/** A pixel rectangle, integers from the top left. */
+export const imageRectSchema = z.object({
+  x: z.number().int().nonnegative(),
+  y: z.number().int().nonnegative(),
+  w: z.number().int().positive(),
+  h: z.number().int().positive(),
+});
+export type ImageRect = z.infer<typeof imageRectSchema>;
+
+/**
+ * One draw operation of a {@link pageImageLayoutSchema}. `copy` draws the `src` rectangle of the
+ * image into `dst` on the output (scaled if the sizes differ). New operations are new variants; a
+ * client that meets one it doesn't know shows the image as served.
+ */
+export const pageImageOpSchema = z.discriminatedUnion("op", [
+  z.object({ op: z.literal("copy"), src: imageRectSchema, dst: imageRectSchema }),
+]);
+export type PageImageOp = z.infer<typeof pageImageOpSchema>;
+
+/**
+ * How to draw a processed page: an output of `width × height`, blank, with `ops` drawn onto it in
+ * order. The client draws it natively, once, where it decodes the image, so every surface showing
+ * the page sees one ordinary bitmap; the host does no pixel work, it only carries the layout. Every
+ * rectangle must lie inside its image — the host checks before serving.
+ */
+export const pageImageLayoutSchema = z.object({
+  width: z.number().int().positive().max(MAX_PAGE_IMAGE_SIDE),
+  height: z.number().int().positive().max(MAX_PAGE_IMAGE_SIDE),
+  ops: z.array(pageImageOpSchema).max(MAX_PAGE_IMAGE_OPS),
+});
+export type PageImageLayout = z.infer<typeof pageImageLayoutSchema>;
+
+/**
+ * Raw bytes. Told by its tag, not `instanceof`: a bridge runs in a realm of its own on some hosts,
+ * where the host's `Uint8Array` is not the bridge's.
+ */
+export const bytesSchema = z.custom<Uint8Array>(
+  (v) => Object.prototype.toString.call(v) === "[object Uint8Array]",
+  "must be a Uint8Array",
+);
+
+/** What `Bridge.processPageImage` is asked with: one fetched page image. */
+export const pageImageRequestSchema = z.object({
+  /** The page's `imageUrl`, as the bridge emitted it. */
+  url: z.string().min(1),
+  /** The image response's headers, names lowercased. */
+  headers: z.record(z.string(), z.string()),
+  /** `Page.process.context`, or empty. */
+  context: z.record(z.string(), z.string()),
+  /** The fetched image's pixel size, when its header says. Absent when the bytes don't read as an image as they came. */
+  width: z.number().int().positive().optional(),
+  height: z.number().int().positive().optional(),
+  /** The image as fetched, the bridge's own copy. Only with `images.process.bytes`. */
+  bytes: bytesSchema.optional(),
+});
+export type PageImageRequest = z.infer<typeof pageImageRequestSchema>;
+
+/**
+ * What `Bridge.processPageImage` answers. `bytes` replace the image (only with
+ * `images.process.bytes`); `layout` says how to draw it, its source rectangles in the pixels of the
+ * image that is served, so of the returned bytes when there are any (`imageSize` reads them).
+ */
+export const pageImageResultSchema = z.object({
+  bytes: bytesSchema.optional(),
+  layout: pageImageLayoutSchema.optional(),
+});
+export type PageImageResult = z.infer<typeof pageImageResultSchema>;
 
 /**
  * What `Bridge.resolveUrl` returns for a link it recognizes: the series it opens and, when the link

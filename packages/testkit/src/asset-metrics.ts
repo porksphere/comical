@@ -12,7 +12,7 @@
  * the fetcher reads the raw `ArrayBuffer` itself.
  */
 import { type BridgeImages, parseBridgeImagePath, type SeriesEntry } from "@comical/contract";
-import { imageSize, type ImageFormat } from "@comical/core/page-images";
+import { imageSize, type ImageFormat } from "@comical/contract";
 
 export type { ImageFormat };
 
@@ -67,7 +67,7 @@ export interface AssetMetrics {
 }
 
 /**
- * Parse an image's pixel dimensions + format from its header bytes — core's `imageSize`, which the
+ * Parse an image's pixel dimensions + format from its header bytes — the contract's `imageSize`, which the
  * image route also uses to measure a page before it is laid out. Undefined for an
  * unrecognized/too-short buffer.
  */

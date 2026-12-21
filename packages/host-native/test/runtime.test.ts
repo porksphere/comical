@@ -253,6 +253,32 @@ describe("host-native runtime (Android / async adapter)", () => {
     expect(res.title).toBe("b");
   });
 
+  test("processPageImage: bytes come in as base64, reach the bridge as bytes, and leave as base64", async () => {
+    installNativeEval();
+    installAsyncNatives();
+    installComicalHarness(makeAsyncHost);
+
+    const info = `{ id: "t", name: "T", version: "0.0.0", contractVersion: "2.1.0", languages: ["en"], nsfw: false, capabilities: [], images: { hosts: ["cdn.example"], process: { bytes: true } } }`;
+    const code = `module.exports = { default: () => ({
+      info: ${info},
+      getSeriesDetails: async (id) => ({ id, title: id }),
+      getChapters: async () => [],
+      getChapterPages: async () => [],
+      processPageImage: async (req) => {
+        if (Object.prototype.toString.call(req.bytes) !== "[object Uint8Array]") throw new Error("not bytes: " + typeof req.bytes);
+        if (!req.context.flip) return null;
+        return { bytes: req.bytes.map((b) => b ^ 0xff), layout: { width: 2, height: 2, ops: [] } };
+      },
+    }) };`;
+    await g.comical_init(code, "{}");
+
+    const req = { url: "https://cdn.example/1", headers: {}, context: { flip: "1" }, bytes: "AAEC/w==" };
+    const res = JSON.parse(await g.comical_call("processPageImage", JSON.stringify([req])));
+    expect(res).toEqual({ bytes: "//79AA==", layout: { width: 2, height: 2, ops: [] } });
+    // A null answer is the JSON null, as from any other method.
+    expect(await g.comical_call("processPageImage", JSON.stringify([{ ...req, context: {} }]))).toBe("null");
+  });
+
   test("rejects an incompatible contract version at init", async () => {
     installNativeEval();
     installAsyncNatives();

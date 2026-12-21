@@ -52,7 +52,7 @@ import { assetBudgetFor } from "@comical/core/net/asset-budget";
 import { DEFAULT_RATE_LIMIT, RateLimiter } from "@comical/core/net/rate-limiter";
 import { redactSettingSecrets, redactSettingsForm, validateSettingsInput } from "@comical/core/settings";
 import { entryKey, collectionItemId, LibraryBackupError, readLibraryBackup, type ChapterPageRef, type CollectionItemsQuery, type CollectionItemType, type Library, type LibraryBackupSources } from "@comical/library";
-import { contentTypeFor, extFor, sanitizeSegment } from "@comical/downloads";
+import { contentTypeFor, DIRECT_CHAPTER_ID, extFor, sanitizeSegment } from "@comical/downloads";
 import type { BlobStore, DownloadChapterMeta, DownloadEngine, DownloadPageInput, Downloads, DownloadSeriesSnapshot, PageFetcher } from "@comical/downloads";
 import { streamSSE } from "hono/streaming";
 import type { ComicalRuntime, FavoritesImportItem } from "@comical/runtime";
@@ -330,9 +330,10 @@ export function createRouter(manager: BridgeProvider, opts: RouterOptions = {}):
   };
 
   /**
-   * A page marked `Page.process`, fetched and processed: decoded bytes, plus the bridge's layout in
-   * `PAGE_LAYOUT_HEADER`. Never redirected (the bytes have to pass through here) and never cached
-   * by a shared cache, since the layout can depend on the response that carried the bytes.
+   * A page marked `Page.process`, fetched and put to its bridge: the image, or the bytes the bridge
+   * answered with, plus its layout in `PAGE_LAYOUT_HEADER`. Never redirected (the bytes have to
+   * pass through here) and never cached by a shared cache, since the answer can depend on the
+   * response that carried the bytes.
    */
   const processedImage = async (
     info: BridgeInfo,
@@ -906,6 +907,44 @@ ${url}`;
     })().catch(() => {});
   };
 
+  /**
+   * A series as its downloads recorded it: the snapshot taken when it was enqueued, and the chapters
+   * downloaded. The last fallback of the details and chapters routes, after the library's saved copy:
+   * a series can be downloaded without being saved, and its chapters are on disk either way, so with
+   * the source out of reach there has to be a page to open them from. A gone answer is not such a
+   * failure and is never replaced by this.
+   */
+  const downloadedSeries = async (live: Response, key: string, seriesId: string) => {
+    if (!opts.downloads || live.status === 410) return undefined;
+    const series = await opts.downloads.getSeries(key).catch(() => undefined);
+    if (!series) return undefined;
+    return {
+      id: seriesId,
+      title: series.title,
+      ...(series.thumbnailUrl && { thumbnailUrl: series.thumbnailUrl }),
+      ...(series.author && { author: series.author }),
+      cached: true,
+      cachedAt: series.addedAt,
+    };
+  };
+  const downloadedChapters = async (live: Response, key: string) => {
+    if (!opts.downloads || live.status === 410) return undefined;
+    const listed = await opts.downloads.listChapters(key).catch(() => []);
+    // Whole chapters only: a direct series' pages and a chapter kept for a few saved pages are not
+    // chapters to list.
+    const chapters = listed
+      .filter((ch) => ch.chapterId !== DIRECT_CHAPTER_ID && !ch.onlyPages)
+      .sort((a, b) => (a.number ?? Infinity) - (b.number ?? Infinity))
+      .map((ch) => ({
+        id: ch.chapterId,
+        name: ch.chapterName || (ch.number !== undefined ? `Chapter ${ch.number}` : ch.chapterId),
+        ...(ch.number !== undefined && { number: ch.number }),
+        ...(ch.languageCode && { languageCode: ch.languageCode }),
+        ...(ch.pageCount > 0 && { pageCount: ch.pageCount }),
+      }));
+    return chapters.length > 0 ? chapters : undefined;
+  };
+
   app.get("/bridges/:id/series/:seriesId", async (c) => {
     const key = entryKey(c.req.param("id"), c.req.param("seriesId"));
     const live = await withContentBridge(c, async (bridge) => {
@@ -939,7 +978,12 @@ ${url}`;
       const removal = (await lib.getSeries(key).catch(() => undefined))?.removal;
       return c.json(removal ? { ...info, removal } : info);
     });
-    if (live.ok || !libMeta) return live;
+    if (live.ok) return live;
+    const downloaded = async () => {
+      const series = await downloadedSeries(live, key, c.req.param("seriesId"));
+      return series ? c.json(series) : live;
+    };
+    if (!libMeta) return downloaded();
     // A gone answer is recorded on the entry; any other failure still reports a removal recorded
     // earlier, so the page keeps saying so while offline.
     const gone = await goneAnswer(live);
@@ -947,7 +991,7 @@ ${url}`;
       ? await libMeta.recordSeriesGone(key, gone.reason, { via: "details" }).catch(() => undefined)
       : (await libMeta.getSeries(key).catch(() => undefined))?.removal;
     const cached = await libMeta.getCachedDetail(key).catch(() => undefined);
-    if (!cached) return live;
+    if (!cached) return downloaded();
     // Additive fields on the SeriesInfo shape — clients render the saved detail and may show a
     // "showing saved details" affordance off `cached`/`cachedAt`, or a "removed from the source" one
     // off `removal`. A captured cover replaces the (likely unreachable) live thumbnail URL with this
@@ -1007,11 +1051,16 @@ ${url}`;
       void libMeta?.syncChapters(key, chapters).catch(() => {});
       return c.json(chapters);
     });
-    if (live.ok || !libMeta) return live;
+    if (live.ok) return live;
+    const downloaded = async () => {
+      const chapters = await downloadedChapters(live, key);
+      return chapters ? c.json(chapters) : live;
+    };
+    if (!libMeta) return downloaded();
     const gone = await goneAnswer(live);
     if (gone) await libMeta.recordSeriesGone(key, gone.reason, { via: "chapters" }).catch(() => undefined);
     const cached = await libMeta.getCachedChapters(key).catch(() => undefined);
-    if (!cached) return live;
+    if (!cached) return downloaded();
     return c.json(cached.chapters); // same Chapter[] shape as live — array responses carry no marker
   });
 

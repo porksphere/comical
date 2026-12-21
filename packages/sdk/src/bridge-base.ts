@@ -9,7 +9,7 @@
  *   export default defineBridge((host) => new MyBridge(host));
  */
 import * as cheerio from "cheerio";
-import { base64ToBytes } from "./base64.ts";
+import { base64ToBytes } from "@comical/contract";
 import type {
   Bridge,
   BridgeFactory,
@@ -168,7 +168,22 @@ export abstract class BridgeBase<
   setSeriesStatus?(_seriesId: string, _status: BridgeSeriesStatus): Promise<void>;
 }
 
-/** Identity helper that gives a bridge factory the correct type and a single obvious export. */
+/**
+ * Gives a bridge factory the correct type and a single obvious export. It also hands
+ * `processPageImage` its bytes as this realm's `Uint8Array`: the host's own come from another
+ * realm on some hosts, where they fail `instanceof Uint8Array` here and in any library they are
+ * passed to.
+ */
 export function defineBridge(factory: BridgeFactory): BridgeFactory {
-  return factory;
+  return (host) => {
+    const bridge = factory(host);
+    const process = bridge.processPageImage;
+    if (process) {
+      bridge.processPageImage = (req) => {
+        const b = req.bytes;
+        return process.call(bridge, b ? { ...req, bytes: new Uint8Array(b.buffer, b.byteOffset, b.byteLength) } : req);
+      };
+    }
+    return bridge;
+  };
 }

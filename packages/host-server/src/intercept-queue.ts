@@ -1,7 +1,7 @@
 /**
  * The line a bridge's image interceptions wait in before they reach the bridge.
  *
- * An interception is a paced round-trip to the source (one viewer page per image, a few
+ * An interception is a paced round-trip to the source (for some, one viewer page per image, a few
  * seconds apart), and inside the bridge it waits in the runtime's rate limiter, which can't tell
  * that the client gave up. A reader scrolled past forty pages left forty interceptions queued
  * there, each spending the source's budget on a page nobody would see, ahead of the page being

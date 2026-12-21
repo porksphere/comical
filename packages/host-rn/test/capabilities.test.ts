@@ -60,6 +60,21 @@ describe("CAPABILITY_METHODS", () => {
     expect(methodsForBridge({ ...info, images: { hosts: ["a.example"] } })).not.toContain("interceptImageRequest");
   });
 
+  test("a bridge that processes page images gets the hook, with or without bytes", () => {
+    const info = {
+      id: "x",
+      name: "X",
+      version: "1.0.0",
+      contractVersion: "2.1.0",
+      languages: ["en"],
+      nsfw: false,
+      capabilities: ["search" as const],
+    };
+    expect(methodsForBridge({ ...info, images: { hosts: ["a.example"], process: {} } })).toContain("processPageImage");
+    expect(methodsForBridge({ ...info, images: { hosts: ["a.example"], process: { bytes: true } } })).toContain("processPageImage");
+    expect(methodsForBridge({ ...info, images: { hosts: ["a.example"] } })).not.toContain("processPageImage");
+  });
+
   test("a bridge that opens links gets resolveUrl, and one that doesn't, not", () => {
     const info = {
       id: "x",
